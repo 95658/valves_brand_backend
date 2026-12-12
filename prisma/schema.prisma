@@ -121,8 +121,9 @@ model Tenant {
   expenses       Expense[]
   stockMovements StockMovement[]
   returnRequests ReturnRequest[]
-  storeSettings  StoreSettings?
-  analytics      AnalyticsEvent[]
+  storeSettings        StoreSettings?
+  analytics            AnalyticsEvent[]
+  subscriptionRequests SubscriptionPaymentRequest[]
 
   @@map("tenants")
 }
@@ -418,4 +419,33 @@ model StoreSettings {
   tenant                     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("store_settings")
+}
+
+model PlatformConfig {
+  id              String   @id @default("default")
+  instapayLink    String?
+  instapayHandle  String?
+  starterPriceEgp Float    @default(950)
+  proPriceEgp     Float    @default(2400)
+  updatedAt       DateTime @updatedAt
+
+  @@map("platform_config")
+}
+
+model SubscriptionPaymentRequest {
+  id               String     @id @default(uuid())
+  tenantId         String
+  requestedPlan    TenantPlan
+  amountEgp        Float
+  paymentReference String
+  notes            String?
+  status           String     @default("PENDING") // PENDING, APPROVED, REJECTED
+  createdAt        DateTime   @default(now())
+  reviewedAt       DateTime?
+
+  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([status])
+  @@map("subscription_payment_requests")
 }
