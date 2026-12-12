@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { AdminShell } from "@/components/admin/AdminShell";
-import { Settings, Shield, Truck, Users, Check, Save } from "lucide-react";
+import { Shield, Truck, Check, Save, CreditCard, MessageSquare } from "lucide-react";
 
 export default function StoreSettingsPage() {
   const [settings, setSettings] = useState<any>(null);
@@ -67,7 +67,147 @@ export default function StoreSettingsPage() {
           </div>
         )}
 
-        {/* ----------------- 1. SHIPPING & LOGISTICS POLICY ----------------- */}
+        {/* ----------------- 1. PAYMENTS, SHIPPING & WHATSAPP AUTOMATION ----------------- */}
+        <div className="bg-[var(--bg-elevated)] border border-[var(--border-hairline)] p-6">
+          <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-hairline)] mb-6">
+            <CreditCard className="w-4 h-4 text-[var(--accent)]" />
+            <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--ink-primary)]">
+              PAYMENTS, SHIPPING & WHATSAPP AUTOMATION
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+            <label className="flex items-center justify-between p-4 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
+              <div>
+                <div className="font-bold text-xs">CASH ON DELIVERY (COD)</div>
+                <div className="text-[10px] text-[var(--ink-secondary)]">
+                  Allow patrons to pay courier upon delivery
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.codEnabled)}
+                onChange={(e) => setSettings({ ...settings, codEnabled: e.target.checked })}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between p-4 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
+              <div>
+                <div className="font-bold text-xs">INSTAPAY DIRECT LINK (ZERO GATEWAY)</div>
+                <div className="text-[10px] text-[var(--ink-secondary)]">
+                  Generate ipn.eg payment link & verify transfer reference
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.instapayEnabled)}
+                onChange={(e) => setSettings({ ...settings, instapayEnabled: e.target.checked })}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+          </div>
+
+          {settings.instapayEnabled && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 p-4 border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/30">
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
+                  INSTAPAY PAYMENT LINK (ipn.eg/...)
+                </label>
+                <input
+                  type="url"
+                  value={settings.instapayLink || ""}
+                  onChange={(e) => setSettings({ ...settings, instapayLink: e.target.value })}
+                  placeholder="https://ipn.eg/S/valves/instapay"
+                  className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] p-2.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
+                  INSTAPAY IPA HANDLE (OPTIONAL)
+                </label>
+                <input
+                  type="text"
+                  value={settings.instapayHandle || ""}
+                  onChange={(e) => setSettings({ ...settings, instapayHandle: e.target.value })}
+                  placeholder="valves@instapay"
+                  className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] p-2.5 text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* WhatsApp COD Confirmation */}
+          <div className="p-4 border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/30">
+            <div className="flex items-center justify-between gap-4 mb-3">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-[var(--status-success)]" />
+                <div>
+                  <div className="font-bold text-xs">WHATSAPP COD ORDER CONFIRMATION</div>
+                  <div className="text-[10px] text-[var(--ink-secondary)]">
+                    Auto-send bilingual AR/EN confirm/cancel message on COD orders (runs in Dev/Mock mode if API keys are empty)
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.whatsappCodConfirmEnabled)}
+                onChange={(e) =>
+                  setSettings({ ...settings, whatsappCodConfirmEnabled: e.target.checked })
+                }
+                className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+              />
+            </div>
+
+            {settings.whatsappCodConfirmEnabled && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-hairline)]">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
+                    WHATSAPP CLOUD PHONE NUMBER ID (OPTIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.whatsappConfig?.phoneNumberId || ""}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        whatsappPhoneNumberId: e.target.value,
+                        whatsappConfig: {
+                          ...settings.whatsappConfig,
+                          phoneNumberId: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Leave blank for safe Dev/Mock Mode"
+                    className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] p-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
+                    MESSAGE TEMPLATE NAME
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.whatsappConfig?.templateName || "cod_order_confirm_bilingual"}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        whatsappTemplateName: e.target.value,
+                        whatsappConfig: {
+                          ...settings.whatsappConfig,
+                          templateName: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] p-2 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ----------------- 2. SHIPPING & LOGISTICS POLICY ----------------- */}
         <div className="bg-[var(--bg-elevated)] border border-[var(--border-hairline)] p-6">
           <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-hairline)] mb-6">
             <Truck className="w-4 h-4 text-[var(--accent)]" />

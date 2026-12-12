@@ -103,7 +103,7 @@ export const LookbookSection: React.FC = () => {
                   className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
                   loading="lazy"
                 />
-                <div className="absolute top-3 left-3 bg-[var(--bg-primary)]/90 backdrop-blur-sm px-2 py-0.5 border border-[var(--border-hairline)] font-mono text-[9px] text-[var(--accent)] uppercase tracking-wider">
+                <div className="absolute top-3 start-3 bg-[var(--bg-primary)]/90 backdrop-blur-sm px-2 py-0.5 border border-[var(--border-hairline)] font-mono text-[9px] text-[var(--accent)] uppercase tracking-wider">
                   {look.coords}
                 </div>
               </div>

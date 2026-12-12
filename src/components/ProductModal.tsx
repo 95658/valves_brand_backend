@@ -50,9 +50,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-sm animate-in fade-in">
-      <div className="fixed inset-y-0 right-0 rtl:right-auto rtl:left-0 max-w-full flex pl-6 rtl:pl-0 rtl:pr-6 sm:pl-10 rtl:sm:pl-0 rtl:sm:pr-10">
-        <div className="w-screen max-w-xl border-l rtl:border-l-0 rtl:border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] flex flex-col shadow-2xl overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden bg-[var(--surface-scrim)] backdrop-blur-sm animate-in fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label={product.name}
+    >
+      <div className="fixed inset-y-0 end-0 max-w-full flex ps-6 sm:ps-10">
+        <div className="w-screen max-w-xl border-s border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] flex flex-col shadow-2xl overflow-y-auto">
           {/* Drawer Header */}
           <div className="p-5 sm:p-6 border-b border-[var(--border-hairline)] flex items-center justify-between sticky top-0 bg-[var(--bg-elevated)]/95 backdrop-blur-sm z-20">
             <div>

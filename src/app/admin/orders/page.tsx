@@ -31,6 +31,7 @@ export default function OrdersManagementPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [paymentFilter, setPaymentFilter] = useState("ALL");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
   const [governorateFilter, setGovernorateFilter] = useState("ALL");
 
   // Selection & Detail Drawer
@@ -45,6 +46,7 @@ export default function OrdersManagementPage() {
       const params = new URLSearchParams();
       if (statusFilter !== "ALL") params.append("status", statusFilter);
       if (paymentFilter !== "ALL") params.append("paymentMethod", paymentFilter);
+      if (paymentStatusFilter !== "ALL") params.append("paymentStatus", paymentStatusFilter);
       if (governorateFilter !== "ALL") params.append("governorate", governorateFilter);
       if (searchQuery) params.append("query", searchQuery);
 
@@ -60,7 +62,7 @@ export default function OrdersManagementPage() {
 
   useEffect(() => {
     fetchOrders();
-  }, [statusFilter, paymentFilter, governorateFilter, searchQuery]);
+  }, [statusFilter, paymentFilter, paymentStatusFilter, governorateFilter, searchQuery]);
 
   const handleStatusChange = async (orderId: string, newStatus: OrderStatus) => {
     try {
@@ -124,13 +126,14 @@ export default function OrdersManagementPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Search */}
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 left-3 text-[var(--ink-secondary)]" />
+            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3 text-[var(--ink-secondary)]" aria-hidden="true" />
             <input
               type="text"
+              aria-label="Filter orders"
               placeholder="Filter by Order #, Patron Name, Mobile (01x), or City..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] pl-9 pr-3 py-2 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
+              className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] ps-9 pe-3 py-2 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
             />
           </div>
 
@@ -154,13 +157,27 @@ export default function OrdersManagementPage() {
 
             {/* Payment */}
             <select
+              aria-label="Filter by payment method"
               value={paymentFilter}
               onChange={(e) => setPaymentFilter(e.target.value)}
               className="bg-[var(--bg-primary)] border border-[var(--border-hairline)] px-2.5 py-2 outline-none cursor-pointer"
             >
               <option value="ALL">ALL PAYMENTS</option>
               <option value={PaymentMethod.COD}>CASH ON DELIVERY (COD)</option>
-              <option value={PaymentMethod.ONLINE}>ONLINE PAYMENT</option>
+              <option value={PaymentMethod.INSTAPAY}>INSTAPAY</option>
+            </select>
+
+            {/* Payment Verification Status */}
+            <select
+              aria-label="Filter by payment status"
+              value={paymentStatusFilter}
+              onChange={(e) => setPaymentStatusFilter(e.target.value)}
+              className="bg-[var(--bg-primary)] border border-[var(--border-hairline)] px-2.5 py-2 outline-none cursor-pointer"
+            >
+              <option value="ALL">ALL VERIFICATION</option>
+              <option value="PENDING_VERIFICATION">PENDING_VERIFICATION</option>
+              <option value="PAID">PAID</option>
+              <option value="UNPAID">UNPAID</option>
             </select>
 
             {/* Governorate */}
@@ -219,13 +236,14 @@ export default function OrdersManagementPage() {
 
       {/* ----------------- ORDERS DATA TABLE ----------------- */}
       <div className="bg-[var(--bg-elevated)] border border-[var(--border-hairline)] overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left font-mono text-xs">
-            <thead>
+        <div className="overflow-x-auto max-h-[70vh]">
+          <table className="w-full text-start font-mono text-xs tabular-nums">
+            <thead className="sticky top-0 z-10 bg-[var(--bg-secondary)]">
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-secondary)] text-[10px] uppercase text-[var(--ink-secondary)]">
                 <th className="py-3 px-4 w-10">
                   <input
                     type="checkbox"
+                    aria-label="Select all orders"
                     checked={selectedOrderIds.length === orders.length && orders.length > 0}
                     onChange={toggleSelectAll}
                   />
@@ -236,7 +254,7 @@ export default function OrdersManagementPage() {
                 <th className="py-3 px-2">Method</th>
                 <th className="py-3 px-2">Total (EGP)</th>
                 <th className="py-3 px-2">Fulfillment Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-4 text-end">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -284,9 +302,19 @@ export default function OrdersManagementPage() {
                       </div>
                     </td>
                     <td className="py-3 px-2">
-                      <span className="text-[10px] text-[var(--ink-secondary)] uppercase">
-                        {ord.paymentMethod === PaymentMethod.COD ? "COD" : "ONLINE"}
-                      </span>
+                      <div className="text-[10px] font-bold text-[var(--ink-primary)] uppercase">
+                        {ord.paymentMethod}
+                      </div>
+                      <div className="text-[9px] text-[var(--ink-secondary)] uppercase mt-0.5">
+                        {ord.paymentMethod === PaymentMethod.INSTAPAY
+                          ? ord.paymentStatus
+                          : `WA: ${ord.codConfirmationStatus}`}
+                      </div>
+                      {ord.paymentReference && (
+                        <div className="text-[9px] text-[var(--accent)]">
+                          REF: {ord.paymentReference}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-2 font-bold text-[var(--ink-primary)]">
                       {ord.totalEgp.toLocaleString()} EGP
@@ -296,6 +324,21 @@ export default function OrdersManagementPage() {
                     </td>
                     <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
+                        {ord.paymentMethod === PaymentMethod.INSTAPAY &&
+                          ord.paymentStatus === "PENDING_VERIFICATION" && (
+                            <button
+                              onClick={async () => {
+                                await fetch(`/api/admin/orders/${ord.id}/verify-payment`, {
+                                  method: "PATCH",
+                                });
+                                fetchOrders();
+                              }}
+                              className="px-2 py-1 bg-[var(--status-success)] text-white text-[9px] font-bold uppercase cursor-pointer"
+                              title="Confirm InstaPay Payment"
+                            >
+                              CONFIRM INSTAPAY
+                            </button>
+                          )}
                         <button
                           onClick={() => setInvoiceOrder(ord)}
                           className="p-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] border border-[var(--border-hairline)] bg-[var(--bg-primary)]"
@@ -357,7 +400,7 @@ export default function OrdersManagementPage() {
               </div>
 
               {/* Status Transition Control */}
-              <div className="p-3 bg-[var(--bg-secondary)] border border-[var(--border-hairline)] mb-6 flex items-center justify-between">
+              <div className="p-3 bg-[var(--bg-secondary)] border border-[var(--border-hairline)] mb-4 flex items-center justify-between">
                 <div>
                   <span className="text-[10px] uppercase text-[var(--ink-secondary)] block">CURRENT LIFECYCLE</span>
                   <StatusBadge status={selectedOrder.status} type="order" />
@@ -379,6 +422,51 @@ export default function OrdersManagementPage() {
                   </select>
                 </div>
               </div>
+
+              {/* Payment & InstaPay Verification Control */}
+              {selectedOrder.paymentMethod === PaymentMethod.INSTAPAY && (
+                <div className="p-3 bg-[var(--bg-secondary)] border border-[var(--border-hairline)] mb-4 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] uppercase text-[var(--ink-secondary)] block">
+                      INSTAPAY VERIFICATION ({selectedOrder.paymentStatus})
+                    </span>
+                    {selectedOrder.paymentReference && (
+                      <div className="font-bold text-[var(--accent)] mt-0.5">
+                        REF: {selectedOrder.paymentReference}
+                      </div>
+                    )}
+                    {selectedOrder.paymentProofUrl && (
+                      <a
+                        href={selectedOrder.paymentProofUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[10px] underline text-[var(--ink-primary)]"
+                      >
+                        View Receipt Screenshot
+                      </a>
+                    )}
+                  </div>
+                  {selectedOrder.paymentStatus === "PENDING_VERIFICATION" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(
+                          `/api/admin/orders/${selectedOrder.id}/verify-payment`,
+                          { method: "PATCH" }
+                        );
+                        if (res.ok) {
+                          const json = await res.json();
+                          if (json.order) setSelectedOrder(json.order);
+                          fetchOrders();
+                        }
+                      }}
+                      className="px-3 py-2 bg-[var(--status-success)] text-white text-[10px] font-bold uppercase cursor-pointer shrink-0"
+                    >
+                      Confirm InstaPay Payment
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Patron & Shipping */}
               <div className="space-y-4 mb-6">

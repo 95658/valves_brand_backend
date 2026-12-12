@@ -149,13 +149,14 @@ export default function InventoryManagementPage() {
           {activeTab === "matrix" && (
             <div className="flex items-center gap-3">
               <div className="relative w-64">
-                <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 left-3 text-[var(--ink-secondary)]" />
+                <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3 text-[var(--ink-secondary)]" aria-hidden="true" />
                 <input
                   type="text"
+                  aria-label="Search SKU, piece, color, size"
                   placeholder="Search SKU, piece, color, size..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] pl-9 pr-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
+                  className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] ps-9 pe-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
                 />
               </div>
 
@@ -175,9 +176,9 @@ export default function InventoryManagementPage() {
       {/* ----------------- TAB 1: SKU MATRIX TABLE ----------------- */}
       {activeTab === "matrix" && (
         <div className="bg-[var(--bg-elevated)] border border-[var(--border-hairline)] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left font-mono text-xs">
-              <thead>
+          <div className="overflow-x-auto max-h-[70vh]">
+            <table className="w-full text-start font-mono text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 bg-[var(--bg-secondary)]">
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-secondary)] text-[10px] uppercase text-[var(--ink-secondary)]">
                   <th className="py-3 px-4">SKU / Code</th>
                   <th className="py-3 px-2">Piece Description</th>
@@ -187,7 +188,7 @@ export default function InventoryManagementPage() {
                   <th className="py-3 px-2">Retail Price</th>
                   <th className="py-3 px-2">Margin</th>
                   <th className="py-3 px-2">Stock Level</th>
-                  <th className="py-3 px-4 text-right">Adjustment</th>
+                  <th className="py-3 px-4 text-end">Adjustment</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">

@@ -97,7 +97,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
         {/* Collection Filter Pills */}
         <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-secondary)] flex items-center gap-2 overflow-x-auto text-[11px] font-mono">
-          <span className="text-[var(--ink-secondary)] uppercase text-[10px] mr-1">
+          <span className="text-[var(--ink-secondary)] uppercase text-[10px] me-1">
             {lang === "ar" ? "القسم:" : "FILTER:"}
           </span>
           {["all", "streetwear", "casual", "athleisure"].map((c) => (
@@ -159,7 +159,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                   </div>
                 </div>
 
-                <div className="text-right flex items-center gap-3">
+                <div className="text-end flex items-center gap-3">
                   <div className="font-mono text-xs sm:text-sm font-bold text-[var(--ink-primary)]">
                     {p.price.toLocaleString()} <span className="text-[10px] font-normal text-[var(--ink-secondary)]">EGP</span>
                   </div>

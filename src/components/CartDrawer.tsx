@@ -1,13 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Product } from "@/data/products";
-import { X, Trash2, CheckCircle2 } from "lucide-react";
-import { addOrder } from "@/lib/orderStorage";
-import { Order } from "@/data/orders";
+import { X, Trash2, CheckCircle2, Copy, ExternalLink, Check, MessageSquare } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
 import { trackEvent } from "@/lib/analytics";
 import { AnalyticsEventType } from "@prisma/client";
+
+interface StoreCheckoutConfig {
+  codEnabled: boolean;
+  instapayEnabled: boolean;
+  instapayLink: string;
+  instapayHandle: string;
+  freeShippingThresholdEgp: number;
+  defaultShippingFee: number;
+  shippingFeesByGovernorate: Record<string, number>;
+}
 
 export interface CartItem {
   product: Product;
@@ -33,23 +41,77 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onRemoveItem,
   onClearCart,
 }) => {
-  const { lang, isRTL, t } = useStore();
+  const { tenant, lang, isRTL, t } = useStore();
   const [promoCode, setPromoCode] = useState("");
+  const [promoError, setPromoError] = useState("");
   const [discount, setDiscount] = useState(0);
   const [promoApplied, setPromoApplied] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [checkoutSuccess, setCheckoutSuccess] = useState(false);
   const [confirmedOrderId, setConfirmedOrderId] = useState("");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const [storeConfig, setStoreConfig] = useState<StoreCheckoutConfig>({
+    codEnabled: true,
+    instapayEnabled: true,
+    instapayLink: "https://ipn.eg/S/valves/instapay",
+    instapayHandle: "valves@instapay",
+    freeShippingThresholdEgp: tenant.shipping.freeShippingThresholdEgp,
+    defaultShippingFee: tenant.shipping.standardShippingFeeEgp,
+    shippingFeesByGovernorate: {
+      Cairo: 65,
+      Giza: 65,
+      Alexandria: 75,
+      "Delta (Mansoura / Tanta)": 85,
+      "Upper Egypt (Assiut / Luxor / Aswan)": 110,
+    },
+  });
+
+  const [instapayInfo, setInstapayInfo] = useState<{
+    url: string;
+    handle: string;
+    amount: number;
+    currency: string;
+  } | null>(null);
+  const [whatsappConfirmUrl, setWhatsappConfirmUrl] = useState<string | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [proofRef, setProofRef] = useState("");
+  const [proofUrl, setProofUrl] = useState("");
+  const [proofSubmitted, setProofSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch("/api/store/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.success && json.data) {
+          setStoreConfig(json.data);
+          if (!json.data.codEnabled && json.data.instapayEnabled) {
+            setPaymentMethod("INSTAPAY");
+          }
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   // Customer form inputs
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [governorate, setGovernorate] = useState("Cairo");
   const [customerCity, setCustomerCity] = useState("New Cairo");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerNotes, setCustomerNotes] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<
-    "Cash on Delivery (COD)" | "Credit Card" | "InstaPay"
-  >("Cash on Delivery (COD)");
+  const [paymentMethod, setPaymentMethod] = useState<"COD" | "INSTAPAY">("COD");
 
   if (!isOpen) return null;
 
@@ -57,18 +119,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const freeShippingThreshold = 2000;
+  const freeShippingThreshold = storeConfig.freeShippingThresholdEgp;
   const progressPercent = Math.min(100, (subtotal / freeShippingThreshold) * 100);
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotal);
-  const shippingFee = subtotal >= freeShippingThreshold || subtotal === 0 ? 0 : 75;
+  const govFee =
+    storeConfig.shippingFeesByGovernorate[governorate] ??
+    storeConfig.defaultShippingFee;
+  const shippingFee =
+    subtotal >= freeShippingThreshold || subtotal === 0 ? 0 : govFee;
   const total = Math.max(0, subtotal - discount + shippingFee);
 
+  const handleCopy = (label: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedField(label);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
+
   const applyPromo = () => {
+    setPromoError("");
     if (promoCode.trim().toUpperCase() === "VALVES10") {
       setDiscount(subtotal * 0.1);
       setPromoApplied(true);
     } else {
-      alert(
+      setPromoError(
         lang === "en"
           ? "Invalid code. Try 'VALVES10' for 10% off."
           : "كود غير صحيح. استخدم 'VALVES10' لخصم 10%."
@@ -76,53 +149,95 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   };
 
-  const handleCreateOrder = (e: React.FormEvent) => {
+  const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     if (items.length === 0) return;
 
-    const newOrder: Order = {
-      id: `VLV-${Math.floor(1000 + Math.random() * 9000)}`,
-      customerName: customerName || (lang === "en" ? "Guest Patron" : "عميل كريم"),
-      email: `${customerName.toLowerCase().replace(/\s+/g, "") || "client"}@valves.eg`,
-      phone: customerPhone || "+20 100 000 0000",
-      city: customerCity,
-      address: customerAddress || "Cairo, Egypt",
-      status: "Pending",
-      items: items.map((i) => ({
-        id: i.product.id,
-        name: i.product.name,
-        size: i.size,
-        color: i.color,
-        quantity: i.quantity,
-        price: i.product.price,
-        fabricGsm: i.product.fabricGsm,
-      })),
-      subtotal,
-      shipping: shippingFee,
-      discount,
-      total,
-      paymentMethod,
-      createdAt: "Just now",
-      notes: customerNotes,
-    };
+    if (!customerName.trim() || !customerPhone.trim() || !customerAddress.trim()) {
+      setFormError(
+        lang === "en"
+          ? "Please complete your name, mobile number, and delivery address."
+          : "يرجى إدخال الاسم ورقم الهاتف والعنوان التفصيلي."
+      );
+      return;
+    }
 
-    addOrder(newOrder);
-    trackEvent(AnalyticsEventType.PURCHASE, { orderId: newOrder.id });
-    setConfirmedOrderId(newOrder.id);
-    setCheckoutSuccess(true);
-    onClearCart();
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/store/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          governorate,
+          city: customerCity.trim() || governorate,
+          address: customerAddress.trim(),
+          notes: customerNotes.trim() || undefined,
+          paymentMethod,
+          couponCode: promoApplied ? promoCode.trim().toUpperCase() : undefined,
+          items: items.map((i) => ({
+            variantId: i.product.id,
+            quantity: i.quantity,
+          })),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setFormError(json?.error?.message || "Failed to place order");
+        return;
+      }
+
+      trackEvent(AnalyticsEventType.PURCHASE, { orderId: json.data.orderNumber });
+      setConfirmedOrderId(json.data.orderNumber);
+      setInstapayInfo(json.data.instapay || null);
+      setWhatsappConfirmUrl(json.data.whatsapp?.confirmUrl || null);
+      setCheckoutSuccess(true);
+      onClearCart();
+    } catch {
+      setFormError("Network error while placing order");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!proofRef.trim() && !proofUrl.trim()) return;
+    const res = await fetch(`/api/store/orders/${confirmedOrderId}/payment-proof`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        paymentReference: proofRef.trim() || undefined,
+        paymentProofUrl: proofUrl.trim() || undefined,
+      }),
+    });
+    if (res.ok) {
+      setProofSubmitted(true);
+    }
   };
 
   const resetDrawer = () => {
     setCheckoutSuccess(false);
     setIsCheckingOut(false);
+    setInstapayInfo(null);
+    setWhatsappConfirmUrl(null);
+    setProofSubmitted(false);
+    setProofRef("");
+    setProofUrl("");
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-sm animate-in fade-in">
-      <div className="fixed inset-y-0 right-0 rtl:right-auto rtl:left-0 max-w-full flex pl-6 rtl:pl-0 rtl:pr-6 sm:pl-10 rtl:sm:pl-0 rtl:sm:pr-10">
-        <div className="w-screen max-w-md border-l rtl:border-l-0 rtl:border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] flex flex-col shadow-2xl transition-colors">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden bg-[var(--surface-scrim)] backdrop-blur-sm animate-in fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("cart.title")}
+    >
+      <div className="fixed inset-y-0 end-0 max-w-full flex ps-6 sm:ps-10">
+        <div className="w-screen max-w-md border-s border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] flex flex-col shadow-2xl transition-colors">
           {/* Header */}
           <div className="p-5 sm:p-6 border-b border-[var(--border-hairline)] flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -140,24 +255,136 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </button>
           </div>
 
-          {/* SUCCESS SCREEN */}
+          {/* SUCCESS / INSTAPAY PAYMENT PANEL */}
           {checkoutSuccess ? (
-            <div className="p-8 flex-1 flex flex-col items-center justify-center text-center">
-              <div className="w-14 h-14 border border-[var(--status-success)] text-[var(--status-success)] flex items-center justify-center mb-6">
-                <CheckCircle2 size={30} />
+            <div className="p-6 flex-1 flex flex-col overflow-y-auto">
+              <div className="text-center mb-6">
+                <div className="w-12 h-12 mx-auto border border-[var(--status-success)] text-[var(--status-success)] flex items-center justify-center mb-4">
+                  <CheckCircle2 size={26} />
+                </div>
+                <h3 className="font-heading font-extrabold text-lg uppercase mb-1">
+                  {instapayInfo
+                    ? lang === "ar"
+                      ? "بانتظار تحويل إنستاباي"
+                      : "COMPLETE INSTAPAY TRANSFER"
+                    : t("cart.orderSuccess")}
+                </h3>
+                <div className="inline-block text-xs font-mono text-[var(--ink-primary)] bg-[var(--bg-secondary)] px-3 py-1 border border-[var(--border-hairline)]">
+                  #{confirmedOrderId}
+                </div>
               </div>
-              <h3 className="font-heading font-extrabold text-xl uppercase mb-2">
-                {t("cart.orderSuccess")}
-              </h3>
-              <div className="text-xs font-mono text-[var(--ink-primary)] bg-[var(--bg-secondary)] px-3 py-1.5 border border-[var(--border-hairline)] mb-4">
-                #{confirmedOrderId}
-              </div>
-              <p className="text-xs font-light text-[var(--ink-secondary)] mb-8 leading-relaxed max-w-xs">
-                {t("cart.orderSuccessMsg")}
-              </p>
+
+              {instapayInfo ? (
+                <div className="space-y-4 font-mono text-xs flex-1">
+                  <div className="p-4 border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--ink-secondary)]">EXACT AMOUNT</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-[var(--accent)] tabular-nums">
+                          {instapayInfo.amount.toLocaleString()} {instapayInfo.currency}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy("amount", String(instapayInfo.amount))}
+                          className="px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[10px] flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedField === "amount" ? <Check size={11} /> : <Copy size={11} />}
+                          <span>{copiedField === "amount" ? "COPIED" : "COPY"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {instapayInfo.handle && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--ink-secondary)]">IPA HANDLE</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold">{instapayInfo.handle}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy("handle", instapayInfo.handle)}
+                            className="px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[10px] flex items-center gap-1 cursor-pointer"
+                          >
+                            {copiedField === "handle" ? <Check size={11} /> : <Copy size={11} />}
+                            <span>{copiedField === "handle" ? "COPIED" : "COPY"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <a
+                      href={instapayInfo.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-3 bg-[var(--accent)] text-white font-bold uppercase tracking-widest flex items-center justify-center gap-2 hover:opacity-90 transition"
+                    >
+                      <span>OPEN INSTAPAY</span>
+                      <ExternalLink size={14} />
+                    </a>
+                  </div>
+
+                  {proofSubmitted ? (
+                    <div className="p-3 border border-[var(--status-success)] bg-[var(--status-success)]/10 text-[var(--status-success)] font-bold text-center">
+                      ✓ Transfer proof submitted for #{confirmedOrderId}. Atelier verification in progress.
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitProof} className="p-4 border border-[var(--border-hairline)] space-y-3">
+                      <div className="font-bold uppercase text-[10px] text-[var(--ink-secondary)]">
+                        SUBMIT TRANSFER REFERENCE OR RECEIPT URL
+                      </div>
+                      <input
+                        type="text"
+                        value={proofRef}
+                        onChange={(e) => setProofRef(e.target.value)}
+                        placeholder="InstaPay Reference # (e.g. IPN-94821)"
+                        className="w-full p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-xs"
+                      />
+                      <input
+                        type="url"
+                        value={proofUrl}
+                        onChange={(e) => setProofUrl(e.target.value)}
+                        placeholder="Receipt Screenshot URL (optional)"
+                        className="w-full p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full py-2.5 bg-[var(--ink-primary)] text-[var(--bg-primary)] font-bold uppercase tracking-wider cursor-pointer"
+                      >
+                        SUBMIT PAYMENT PROOF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = `InstaPay Payment Proof for Order #${confirmedOrderId} (${instapayInfo.amount} ${instapayInfo.currency}) - Ref: ${proofRef || "Attached"}`;
+                          window.open(`https://wa.me/201012345678?text=${encodeURIComponent(msg)}`, "_blank");
+                        }}
+                        className="w-full py-2 border border-[var(--border-hairline)] flex items-center justify-center gap-1.5 text-[10px] uppercase cursor-pointer"
+                      >
+                        <MessageSquare size={12} />
+                        <span>SEND RECEIPT VIA WHATSAPP</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <div className="text-center space-y-4">
+                  <p className="text-xs font-light text-[var(--ink-secondary)] leading-relaxed">
+                    {t("cart.orderSuccessMsg")}
+                  </p>
+                  {whatsappConfirmUrl && (
+                    <a
+                      href={whatsappConfirmUrl}
+                      className="inline-flex items-center gap-2 px-4 py-2 border border-[var(--status-success)] text-[var(--status-success)] font-mono text-[11px] uppercase hover:bg-[var(--status-success)]/10"
+                    >
+                      <MessageSquare size={13} />
+                      <span>CONFIRM COD DISPATCH (WHATSAPP LINK)</span>
+                    </a>
+                  )}
+                </div>
+              )}
+
               <button
                 onClick={resetDrawer}
-                className="w-full py-3.5 bg-[var(--ink-primary)] text-[var(--bg-primary)] font-mono text-xs uppercase tracking-widest border border-[var(--ink-primary)] hover:opacity-90 transition"
+                className="w-full mt-6 py-3.5 bg-[var(--ink-primary)] text-[var(--bg-primary)] font-mono text-xs uppercase tracking-widest border border-[var(--ink-primary)] hover:opacity-90 transition cursor-pointer"
               >
                 {t("cart.exploreBtn")}
               </button>
@@ -209,20 +436,33 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
-                    {t("cart.city")} *
+                    GOVERNORATE *
                   </label>
                   <select
+                    value={governorate}
+                    onChange={(e) => setGovernorate(e.target.value)}
+                    className="w-full p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] cursor-pointer"
+                  >
+                    {Object.entries(storeConfig.shippingFeesByGovernorate).map(([gov, fee]) => (
+                      <option key={gov} value={gov}>
+                        {gov} ({fee} EGP)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-1">
+                    {t("cart.city")} *
+                  </label>
+                  <input
+                    type="text"
+                    required
                     value={customerCity}
                     onChange={(e) => setCustomerCity(e.target.value)}
-                    className="w-full p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] uppercase cursor-pointer"
-                  >
-                    <option value="New Cairo">New Cairo (التجمع الخامس)</option>
-                    <option value="Sheikh Zayed & 6th Oct">Sheikh Zayed & 6th October</option>
-                    <option value="Maadi & Heliopolis">Maadi & Heliopolis</option>
-                    <option value="Giza & Dokki">Giza, Zamalek & Dokki</option>
-                    <option value="Alexandria">Alexandria (الإسكندرية)</option>
-                    <option value="Other Egyptian Governorates">Other Governorates</option>
-                  </select>
+                    placeholder="New Cairo / Zamalek"
+                    className="w-full p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
+                  />
                 </div>
 
                 <div>
@@ -257,26 +497,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     {t("cart.paymentMethod")}
                   </label>
                   <div className="space-y-2">
-                    <label className="flex items-center gap-2 p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
-                      <input
-                        type="radio"
-                        name="paymentMethod"
-                        checked={paymentMethod === "Cash on Delivery (COD)"}
-                        onChange={() => setPaymentMethod("Cash on Delivery (COD)")}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>{t("cart.cod")}</span>
-                    </label>
-                    <label className="flex items-center gap-2 p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
-                      <input
-                        type="radio"
-                        name="paymentMethod"
-                        checked={paymentMethod === "Credit Card"}
-                        onChange={() => setPaymentMethod("Credit Card")}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>{t("cart.card")} (Visa / Mastercard)</span>
-                    </label>
+                    {storeConfig.codEnabled && (
+                      <label className="flex items-center gap-2 p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          checked={paymentMethod === "COD"}
+                          onChange={() => setPaymentMethod("COD")}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{t("cart.cod")}</span>
+                      </label>
+                    )}
+                    {storeConfig.instapayEnabled && (
+                      <label className="flex items-center gap-2 p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-primary)] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          checked={paymentMethod === "INSTAPAY"}
+                          onChange={() => setPaymentMethod("INSTAPAY")}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>INSTAPAY DIRECT LINK (ZERO FEES)</span>
+                      </label>
+                    )}
                   </div>
                 </div>
 
@@ -302,11 +546,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </div>
                 </div>
 
+                {formError && (
+                  <div
+                    role="alert"
+                    className="p-3 border border-[var(--status-danger)] bg-[var(--status-danger)]/10 text-[var(--status-danger)] text-[11px] font-mono"
+                  >
+                    {formError}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full py-4 bg-[var(--ink-primary)] text-[var(--bg-primary)] font-mono text-xs uppercase tracking-widest border border-[var(--ink-primary)] hover:opacity-90 transition mt-4"
+                  disabled={submitting}
+                  className="w-full py-4 bg-[var(--ink-primary)] text-[var(--bg-primary)] font-mono text-xs uppercase tracking-widest border border-[var(--ink-primary)] hover:opacity-90 transition mt-4 cursor-pointer disabled:opacity-60"
                 >
-                  {t("cart.placeOrder")}
+                  {submitting
+                    ? "PROCESSING..."
+                    : paymentMethod === "INSTAPAY"
+                      ? "GENERATE INSTAPAY LINK & CHECKOUT"
+                      : t("cart.placeOrder")}
                 </button>
               </form>
             </div>
@@ -323,7 +581,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </span>
                   <span className="font-bold text-[var(--ink-primary)]">{Math.round(progressPercent)}%</span>
                 </div>
-                <div className="w-full h-1 bg-[var(--border-hairline)]">
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.round(progressPercent)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Free shipping progress"
+                  className="w-full h-1 bg-[var(--border-hairline)]"
+                >
                   <div
                     className="h-full bg-[var(--accent)] transition-all duration-500"
                     style={{ width: `${progressPercent}%` }}
@@ -404,20 +669,32 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {items.length > 0 && (
                 <div className="p-5 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] space-y-4">
                   {/* Promo Input */}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      placeholder={t("cart.promoPlaceholder")}
-                      value={promoCode}
-                      onChange={(e) => setPromoCode(e.target.value)}
-                      className="flex-1 p-2.5 text-xs font-mono uppercase border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                    />
-                    <button
-                      onClick={applyPromo}
-                      className="px-4 py-2.5 border border-[var(--border-hairline)] bg-[var(--bg-secondary)] text-[var(--ink-primary)] text-xs font-mono font-bold uppercase hover:bg-[var(--ink-primary)] hover:text-[var(--bg-primary)] transition"
-                    >
-                      {t("cart.apply")}
-                    </button>
+                  <div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        aria-label={t("cart.promoPlaceholder")}
+                        placeholder={t("cart.promoPlaceholder")}
+                        value={promoCode}
+                        onChange={(e) => {
+                          setPromoCode(e.target.value);
+                          if (promoError) setPromoError("");
+                        }}
+                        className="flex-1 p-2.5 text-xs font-mono uppercase border border-[var(--border-hairline)] bg-[var(--bg-primary)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={applyPromo}
+                        className="px-4 py-2.5 border border-[var(--border-hairline)] bg-[var(--bg-secondary)] text-[var(--ink-primary)] text-xs font-mono font-bold uppercase hover:bg-[var(--ink-primary)] hover:text-[var(--bg-primary)] transition cursor-pointer"
+                      >
+                        {t("cart.apply")}
+                      </button>
+                    </div>
+                    {promoError && (
+                      <p role="alert" className="mt-1.5 text-[11px] font-mono text-[var(--status-danger)]">
+                        {promoError}
+                      </p>
+                    )}
                   </div>
 
                   {/* Pricing Breakdown */}

@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
-import { OrderStatus } from "@prisma/client";
+import { AdminRole, OrderStatus } from "@prisma/client";
+import { requireAdminSession } from "@/lib/auth";
 
 export async function GET(req: Request) {
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.OPERATIONS]);
+  if (auth.error) return auth.error;
+
   try {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
 
-    const orders = erpStore.getOrders();
+    const orders = erpStore.getOrders({ tenantId: auth.session.tenantId });
     const customerMap: Record<
       string,
       {

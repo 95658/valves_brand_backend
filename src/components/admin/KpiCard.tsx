@@ -58,7 +58,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
         <div className="flex items-baseline gap-1.5 flex-wrap min-w-0">
           {prefix && <span className="text-xs font-mono text-[var(--ink-secondary)]">{prefix}</span>}
           <div
-            className="text-lg sm:text-xl lg:text-2xl font-mono font-bold tracking-tight text-[var(--ink-primary)] leading-tight truncate"
+            className="text-lg sm:text-xl lg:text-2xl font-mono font-bold tracking-tight text-[var(--ink-primary)] leading-tight truncate tabular-nums"
             title={typeof value === "number" ? value.toLocaleString("en-US") : String(value)}
           >
             {typeof value === "number" ? value.toLocaleString("en-US") : value}

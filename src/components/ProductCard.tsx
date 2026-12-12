@@ -48,7 +48,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         />
 
         {/* Top Badges */}
-        <div className="absolute top-3 left-3 rtl:left-auto rtl:right-3 flex flex-col gap-1.5 z-10 pointer-events-none">
+        <div className="absolute top-3 start-3 flex flex-col gap-1.5 z-10 pointer-events-none">
           {product.tag && (
             <div className="px-2 py-0.5 bg-[var(--bg-primary)]/95 backdrop-blur-sm border border-[var(--border-hairline)] text-[9px] font-mono tracking-widest text-[var(--accent)] uppercase font-bold">
               {product.tag}
@@ -59,11 +59,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </div>
 
-        {/* Hover Quick Action Pill */}
-        <div className="absolute inset-x-4 bottom-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
-          <div className="w-full py-2 bg-[var(--bg-elevated)]/95 backdrop-blur-md border border-[var(--border-hairline)] text-center text-[10px] font-mono uppercase tracking-[0.2em] font-bold text-[var(--ink-primary)] flex items-center justify-center gap-1.5 shadow-md">
-            <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
-            <span>{lang === "ar" ? "معاينة القطعة والمقاسات" : "VIEW SPECIFICATIONS"}</span>
+        {/* Hover Quick Action & Size Bar */}
+        <div className="absolute inset-x-3 bottom-3 z-10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200 pointer-events-none">
+          <div className="w-full py-2 px-3 bg-[var(--bg-elevated)]/95 backdrop-blur-md border border-[var(--border-hairline)] text-center text-[10px] font-mono uppercase tracking-[0.2em] font-bold text-[var(--ink-primary)] flex items-center justify-between gap-2 shadow-md">
+            <span className="flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+              <span>{lang === "ar" ? "معاينة" : "VIEW"}</span>
+            </span>
+            <span className="text-[9px] text-[var(--ink-secondary)] tracking-wider">
+              {product.sizes.slice(0, 4).join(" · ")}
+            </span>
           </div>
         </div>
       </div>
@@ -74,8 +79,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <h3 className="font-heading font-bold text-xs sm:text-sm uppercase tracking-wider text-[var(--ink-primary)] group-hover:text-[var(--accent)] transition-colors line-clamp-1">
             {product.name}
           </h3>
-          <div className="font-mono text-xs sm:text-sm font-bold text-[var(--ink-primary)] whitespace-nowrap">
-            {product.price.toLocaleString()} <span className="text-[10px] uppercase font-normal text-[var(--ink-secondary)]">EGP</span>
+          <div className="font-mono text-xs sm:text-sm font-bold text-[var(--ink-primary)] whitespace-nowrap tabular-nums">
+            {product.price.toLocaleString()} <span className="text-[10px] uppercase font-normal text-[var(--ink-secondary)]">{product.currency || "EGP"}</span>
           </div>
         </div>
 

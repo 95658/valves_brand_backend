@@ -1,43 +1,55 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
-import { StockMovementReason } from "@prisma/client";
+import { AdminRole, StockMovementReason } from "@prisma/client";
+import { requireAdminSession } from "@/lib/auth";
+import { v } from "@/lib/validation";
+
+const adjustStockSchema = v.object({
+  variantId: v.string({ min: 1, max: 120 }),
+  changeQty: v.number({ int: true, min: -10000, max: 10000 }),
+  reason: v.enum(
+    Object.values(StockMovementReason) as [StockMovementReason, ...StockMovementReason[]]
+  ),
+  note: v.string({ max: 500 }).optional(),
+});
 
 export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const { variantId, changeQty, reason, note, adminUserName } = body;
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.WAREHOUSE]);
+  if (auth.error) return auth.error;
 
-    if (!variantId || changeQty === undefined || !reason) {
+  try {
+    const body = await req.json().catch(() => null);
+    const parsed = adjustStockSchema.safeParse(body);
+
+    if (!parsed.success || parsed.data?.changeQty === 0) {
       return NextResponse.json(
-        { error: "variantId, changeQty and reason are required" },
+        {
+          error: "Invalid stock adjustment payload (changeQty must be a non-zero integer)",
+          issues: parsed.success ? [{ path: "body.changeQty", message: "Must be non-zero" }] : parsed.issues,
+        },
         { status: 400 }
       );
     }
 
-    if (!Object.values(StockMovementReason).includes(reason)) {
-      return NextResponse.json(
-        { error: "Invalid StockMovementReason" },
-        { status: 400 }
-      );
+    const existing = erpStore.getVariantById(parsed.data.variantId, auth.session.tenantId);
+    if (!existing) {
+      return NextResponse.json({ error: "Variant not found" }, { status: 404 });
     }
 
     const updated = erpStore.adjustStock(
-      variantId,
-      Number(changeQty),
-      reason as StockMovementReason,
-      note,
-      adminUserName || "Admin"
+      parsed.data.variantId,
+      parsed.data.changeQty,
+      parsed.data.reason,
+      parsed.data.note,
+      auth.session.name
     );
 
     return NextResponse.json({
       success: true,
       variant: updated,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Adjust stock error:", error);
-    return NextResponse.json(
-      { error: error.message || "Failed to adjust stock" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to adjust stock" }, { status: 500 });
   }
 }

@@ -13,6 +13,7 @@ import {
   Users,
   Tag,
   Settings,
+  CreditCard,
   Bell,
   Search,
   Sun,
@@ -64,8 +65,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   // Auth state
   const [sessionUser, setSessionUser] = useState<AdminUserSession | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [loginEmail, setLoginEmail] = useState("owner@valves.eg");
-  const [loginPassword, setLoginPassword] = useState("valves2026");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
 
   // Low stock / notifications mock
@@ -88,25 +89,17 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       document.documentElement.classList.remove("dark");
     }
 
-    // Check auth
+    // Check auth via server-verified HttpOnly session cookie
     fetch("/api/admin/auth/me")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.authenticated && data.user) {
           setSessionUser(data.user);
         } else {
-          // Check local fallback
-          const localSess = localStorage.getItem("valves_admin_user_session");
-          if (localSess) {
-            try {
-              setSessionUser(JSON.parse(localSess));
-            } catch {
-              setSessionUser(null);
-            }
-          }
+          setSessionUser(null);
         }
       })
-      .catch(() => {})
+      .catch(() => setSessionUser(null))
       .finally(() => setAuthLoading(false));
   }, []);
 
@@ -140,30 +133,16 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       const data = await res.json();
       if (res.ok && data.user) {
         setSessionUser(data.user);
-        localStorage.setItem("valves_admin_user_session", JSON.stringify(data.user));
       } else {
         setLoginError(data.error || "Authentication failed");
       }
     } catch {
-      // Local fallback
-      if (loginEmail === "owner@valves.eg" || loginEmail === "admin") {
-        const u: AdminUserSession = {
-          id: "usr-owner",
-          name: "Ahmed Abdelfatah",
-          email: "owner@valves.eg",
-          role: "OWNER",
-        };
-        setSessionUser(u);
-        localStorage.setItem("valves_admin_user_session", JSON.stringify(u));
-      } else {
-        setLoginError("Invalid credentials");
-      }
+      setLoginError("Unable to reach authentication server");
     }
   };
 
   const handleLogout = async () => {
     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
-    localStorage.removeItem("valves_admin_user_session");
     setSessionUser(null);
   };
 
@@ -199,6 +178,13 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           href: "/admin/inventory",
           icon: Boxes,
           badge: "ALERT",
+        },
+        {
+          nameEn: "Returns & Exchanges",
+          nameAr: "الاسترجاع والاستبدال",
+          href: "/admin/returns",
+          icon: Boxes,
+          badge: undefined,
         },
         {
           nameEn: "Finance & P&L",
@@ -244,6 +230,13 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           href: "/admin/settings",
           icon: Settings,
           badge: undefined,
+        },
+        {
+          nameEn: "Billing & Plan",
+          nameAr: "الاشتراك والفواتير",
+          href: "/admin/billing",
+          icon: CreditCard,
+          badge: "SAAS",
         },
       ],
     },
@@ -336,53 +329,11 @@ export const AdminShell: React.FC<AdminShellProps> = ({
 
             <button
               type="submit"
-              className="w-full py-2.5 bg-[var(--ink-primary)] text-[var(--bg-primary)] uppercase font-bold tracking-wider hover:opacity-90 transition-opacity mt-2"
+              className="w-full h-11 bg-[var(--ink-primary)] text-[var(--bg-primary)] uppercase font-bold tracking-wider hover:opacity-90 transition-opacity mt-2 cursor-pointer"
             >
               {lang === "ar" ? "دخول إلى النظام" : "ENTER CONTROL CENTER"}
             </button>
           </form>
-
-          {/* Quick Demo Accounts */}
-          <div className="mt-8 pt-6 border-t border-[var(--border-hairline)] text-[11px]">
-            <span className="block text-[10px] uppercase font-bold text-[var(--ink-secondary)] mb-2">
-              QUICK DEMO ROLES (CLICK TO FILL):
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginEmail("owner@valves.eg");
-                  setLoginPassword("valves2026");
-                }}
-                className="p-1.5 border border-[var(--border-hairline)] text-center hover:bg-[var(--bg-secondary)]"
-              >
-                <div className="font-bold text-[var(--accent)]">OWNER</div>
-                <div className="text-[9px] opacity-70">Ahmed A.</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginEmail("ops@valves.eg");
-                  setLoginPassword("valves2026");
-                }}
-                className="p-1.5 border border-[var(--border-hairline)] text-center hover:bg-[var(--bg-secondary)]"
-              >
-                <div className="font-bold">OPERATIONS</div>
-                <div className="text-[9px] opacity-70">Laila S.</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginEmail("wh@valves.eg");
-                  setLoginPassword("valves2026");
-                }}
-                className="p-1.5 border border-[var(--border-hairline)] text-center hover:bg-[var(--bg-secondary)]"
-              >
-                <div className="font-bold">WAREHOUSE</div>
-                <div className="text-[9px] opacity-70">Mahmoud H.</div>
-              </button>
-            </div>
-          </div>
         </div>
 
         <div className="text-center text-xs text-[var(--ink-secondary)]">
@@ -578,20 +529,22 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-1.5 md:hidden text-[var(--ink-secondary)]"
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center md:hidden text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              aria-label="Open admin navigation"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
 
             {/* Global Search */}
             <div className="relative hidden sm:block w-64 lg:w-80">
-              <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 left-3 text-[var(--ink-secondary)]" />
+              <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3 text-[var(--ink-secondary)]" aria-hidden="true" />
               <input
                 type="text"
+                aria-label={lang === "ar" ? "بحث برقم الطلب، العميل، الـ SKU" : "Search orders, SKUs, patrons"}
                 placeholder={lang === "ar" ? "بحث برقم الطلب، العميل، الـ SKU..." : "Search orders, SKUs, patrons..."}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] pl-9 pr-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
+                className="w-full bg-[var(--bg-primary)] border border-[var(--border-hairline)] ps-9 pe-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] outline-none focus:border-[var(--ink-primary)]"
               />
             </div>
           </div>
@@ -611,24 +564,26 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             <div className="relative">
               <button
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
-                className="p-2 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] relative"
+                className="p-2 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] relative cursor-pointer"
                 title="Notifications"
+                aria-label="System Notifications"
+                aria-expanded={notificationsOpen}
               >
-                <Bell className="w-4 h-4" />
-                <span className="absolute top-1 right-1 w-2 h-2 bg-[var(--accent)] rounded-full" />
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                <span className="absolute top-1 end-1 w-2 h-2 bg-[var(--accent)]" aria-hidden="true" />
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-[var(--bg-elevated)] border border-[var(--border-hairline)] shadow-xl z-50 p-3 font-mono text-xs">
+                <div className="absolute end-0 mt-2 w-80 bg-[var(--bg-elevated)] border border-[var(--border-hairline)] shadow-xl z-50 p-3 font-mono text-xs">
                   <div className="flex justify-between items-center pb-2 border-b border-[var(--border-hairline)] mb-2 font-bold uppercase text-[10px]">
                     <span>SYSTEM NOTIFICATIONS</span>
-                    <button onClick={() => setNotificationsOpen(false)}>
-                      <X className="w-3.5 h-3.5" />
+                    <button onClick={() => setNotificationsOpen(false)} aria-label="Close notifications">
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                   <div className="space-y-2">
                     {notifications.map((n) => (
-                      <div key={n.id} className="p-2 bg-[var(--bg-secondary)] border-l-2 border-[var(--accent)]">
+                      <div key={n.id} className="p-2 bg-[var(--bg-secondary)] border-s-2 border-[var(--accent)]">
                         <div className="flex justify-between items-center text-[10px]">
                           <span className="font-bold">{n.title}</span>
                           <span className="text-[var(--ink-secondary)]">{n.time}</span>

@@ -2,14 +2,35 @@ import {
   AdminRole,
   OrderStatus,
   PaymentMethod,
+  PaymentStatus,
   CodSettlementStatus,
+  CodConfirmationStatus,
   StockMovementReason,
   ExpenseCategory,
   AnalyticsEventType,
-  Prisma,
+  TenantPlan,
+  SubscriptionStatus,
+  ReturnType,
+  ReturnStatus,
 } from "@prisma/client";
-import { prisma } from "./prisma";
 import { PRODUCTS } from "@/data/products";
+
+export const DEFAULT_TENANT_ID = "tenant-valves-default";
+
+export interface ErpTenant {
+  id: string;
+  name: string;
+  nameAr?: string;
+  slug: string;
+  customDomain?: string;
+  logoUrl?: string;
+  primaryColor: string;
+  currency: string;
+  plan: TenantPlan;
+  subscriptionStatus: SubscriptionStatus;
+  trialEndsAt?: string;
+  createdAt: string;
+}
 
 export interface ErpProductVariant {
   id: string;
@@ -65,7 +86,12 @@ export interface ErpOrder {
   notes?: string;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentReference?: string;
+  paymentProofUrl?: string;
   codSettlementStatus: CodSettlementStatus;
+  codConfirmationStatus: CodConfirmationStatus;
+  whatsappMessageId?: string;
   subtotalEgp: number;
   discountEgp: number;
   shippingFeeEgp: number;
@@ -115,8 +141,48 @@ export interface ErpCoupon {
   active: boolean;
 }
 
+export interface ErpReturnRequest {
+  id: string;
+  tenantId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  type: ReturnType;
+  reason: string;
+  requestedVariantId?: string;
+  requestedVariantLabel?: string;
+  status: ReturnStatus;
+  shippingFee: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TenantStoreSettings {
+  tenantId: string;
+  instapayEnabled: boolean;
+  instapayLink: string;
+  instapayHandle: string;
+  codEnabled: boolean;
+  freeShippingThresholdEgp: number;
+  standardShippingFeeEgp: number;
+  defaultShippingFee: number;
+  expressDeliveryHours: string;
+  dispatchHub: string;
+  autoStockDeduction: boolean;
+  lowStockGlobalThreshold: number;
+  shippingFeesByGovernorate: Record<string, number>;
+  whatsappCodConfirmEnabled: boolean;
+  whatsappConfig: {
+    phoneNumberId?: string;
+    templateName?: string;
+    mockMode: boolean;
+  };
+}
+
 export interface ErpAdminUser {
   id: string;
+  tenantId: string;
   name: string;
   email: string;
   role: AdminRole;
@@ -205,17 +271,27 @@ function generateInitialOrders(variants: ErpProductVariant[]): ErpOrder[] {
     const client = clientNames[i % clientNames.length];
     const status = i < 3 ? OrderStatus.PENDING : statuses[i % statuses.length];
     const isCod = i % 4 !== 1;
-    const paymentMethod = isCod ? PaymentMethod.COD : PaymentMethod.ONLINE;
+    const paymentMethod = isCod ? PaymentMethod.COD : PaymentMethod.INSTAPAY;
 
     let codSettlementStatus: CodSettlementStatus = CodSettlementStatus.UNCOLLECTED;
+    let paymentStatus: PaymentStatus = PaymentStatus.UNPAID;
+    let codConfirmationStatus: CodConfirmationStatus = CodConfirmationStatus.PENDING;
+
     if (paymentMethod === PaymentMethod.COD) {
       if (status === OrderStatus.DELIVERED) {
         codSettlementStatus = i % 2 === 0 ? CodSettlementStatus.SETTLED : CodSettlementStatus.WITH_COURIER;
-      } else if (status === OrderStatus.SHIPPED) {
-        codSettlementStatus = CodSettlementStatus.WITH_COURIER;
+        paymentStatus = i % 2 === 0 ? PaymentStatus.PAID : PaymentStatus.UNPAID;
+        codConfirmationStatus = CodConfirmationStatus.CONFIRMED;
+      } else if (status === OrderStatus.SHIPPED || status === OrderStatus.CONFIRMED) {
+        codSettlementStatus = status === OrderStatus.SHIPPED ? CodSettlementStatus.WITH_COURIER : CodSettlementStatus.UNCOLLECTED;
+        codConfirmationStatus = CodConfirmationStatus.CONFIRMED;
+      } else if (status === OrderStatus.CANCELLED) {
+        codConfirmationStatus = CodConfirmationStatus.CANCELLED_BY_CUSTOMER;
       }
     } else {
-      codSettlementStatus = CodSettlementStatus.SETTLED;
+      paymentStatus = status === OrderStatus.PENDING ? PaymentStatus.PENDING_VERIFICATION : PaymentStatus.PAID;
+      codSettlementStatus = paymentStatus === PaymentStatus.PAID ? CodSettlementStatus.SETTLED : CodSettlementStatus.UNCOLLECTED;
+      codConfirmationStatus = CodConfirmationStatus.CONFIRMED;
     }
 
     // Pick 1-3 items
@@ -257,7 +333,10 @@ function generateInitialOrders(variants: ErpProductVariant[]): ErpOrder[] {
       notes: i % 4 === 0 ? "Please call 1 hour prior to arrival." : undefined,
       status,
       paymentMethod,
+      paymentStatus,
+      paymentReference: paymentMethod === PaymentMethod.INSTAPAY ? `IPN-${8900 - i}` : undefined,
       codSettlementStatus,
+      codConfirmationStatus,
       subtotalEgp: subtotal,
       discountEgp: discount,
       shippingFeeEgp: shippingFee,
@@ -415,12 +494,15 @@ function generateInitialAnalytics(): ErpAnalyticsEvent[] {
 // -------------------------------------------------------------
 
 class ErpDataStore {
-  private variants: ErpProductVariant[] = [];
-  private orders: ErpOrder[] = [];
-  private expenses: ErpExpense[] = [];
-  private movements: ErpStockMovement[] = [];
-  private analytics: ErpAnalyticsEvent[] = [];
-  private coupons: ErpCoupon[] = [];
+  private tenants: ErpTenant[] = [];
+  private settingsByTenant: Map<string, TenantStoreSettings> = new Map();
+  private returnRequests: ErpReturnRequest[] = [];
+  private variants: (ErpProductVariant & { tenantId?: string })[] = [];
+  private orders: (ErpOrder & { tenantId?: string })[] = [];
+  private expenses: (ErpExpense & { tenantId?: string })[] = [];
+  private movements: (ErpStockMovement & { tenantId?: string })[] = [];
+  private analytics: (ErpAnalyticsEvent & { tenantId?: string })[] = [];
+  private coupons: (ErpCoupon & { tenantId?: string })[] = [];
   private adminUsers: ErpAdminUser[] = [];
   private initialized: boolean = false;
 
@@ -430,14 +512,44 @@ class ErpDataStore {
 
   private init() {
     if (this.initialized) return;
-    this.variants = generateInitialVariants();
-    this.orders = generateInitialOrders(this.variants);
-    this.expenses = generateInitialExpenses();
-    this.movements = generateInitialMovements(this.variants);
-    this.analytics = generateInitialAnalytics();
+    this.tenants = [
+      {
+        id: DEFAULT_TENANT_ID,
+        name: "VALVES",
+        nameAr: "فالفز",
+        slug: "valves",
+        primaryColor: "#A64B2A",
+        currency: "EGP",
+        plan: TenantPlan.PRO,
+        subscriptionStatus: SubscriptionStatus.ACTIVE,
+        createdAt: new Date(Date.now() - 45 * 86400000).toISOString(),
+      },
+    ];
+    this.settingsByTenant.set(DEFAULT_TENANT_ID, this.createDefaultSettings(DEFAULT_TENANT_ID, "valves"));
+    this.variants = generateInitialVariants().map((v) => ({
+      ...v,
+      tenantId: DEFAULT_TENANT_ID,
+    }));
+    this.orders = generateInitialOrders(this.variants).map((o) => ({
+      ...o,
+      tenantId: DEFAULT_TENANT_ID,
+    }));
+    this.expenses = generateInitialExpenses().map((e) => ({
+      ...e,
+      tenantId: DEFAULT_TENANT_ID,
+    }));
+    this.movements = generateInitialMovements(this.variants).map((m) => ({
+      ...m,
+      tenantId: DEFAULT_TENANT_ID,
+    }));
+    this.analytics = generateInitialAnalytics().map((a) => ({
+      ...a,
+      tenantId: DEFAULT_TENANT_ID,
+    }));
     this.coupons = [
       {
         id: "cp-1",
+        tenantId: DEFAULT_TENANT_ID,
         code: "VALVES10",
         discountPercent: 10,
         minOrderEgp: 1500,
@@ -447,6 +559,7 @@ class ErpDataStore {
       },
       {
         id: "cp-2",
+        tenantId: DEFAULT_TENANT_ID,
         code: "VIP200",
         discountEgp: 200,
         minOrderEgp: 2000,
@@ -456,6 +569,7 @@ class ErpDataStore {
       },
       {
         id: "cp-3",
+        tenantId: DEFAULT_TENANT_ID,
         code: "FIRSTDROP",
         discountPercent: 15,
         minOrderEgp: 2500,
@@ -468,6 +582,7 @@ class ErpDataStore {
     this.adminUsers = [
       {
         id: "usr-owner",
+        tenantId: DEFAULT_TENANT_ID,
         name: "Ahmed Abdelfatah",
         email: "owner@valves.eg",
         role: AdminRole.OWNER,
@@ -475,6 +590,7 @@ class ErpDataStore {
       },
       {
         id: "usr-ops",
+        tenantId: DEFAULT_TENANT_ID,
         name: "Laila Sherif",
         email: "ops@valves.eg",
         role: AdminRole.OPERATIONS,
@@ -482,35 +598,188 @@ class ErpDataStore {
       },
       {
         id: "usr-wh",
+        tenantId: DEFAULT_TENANT_ID,
         name: "Mahmoud Hassan",
         email: "wh@valves.eg",
         role: AdminRole.WAREHOUSE,
         password: "valves-wh-2026",
+      },
+      {
+        id: "usr-super",
+        tenantId: DEFAULT_TENANT_ID,
+        name: "Platform Super Admin",
+        email: "super@valves.eg",
+        role: AdminRole.SUPER_ADMIN,
+        password: "valves-super-2026",
       },
     ];
 
     this.initialized = true;
   }
 
-  // --- ADMIN USERS & AUTH ---
-  public getAdminUsers(): ErpAdminUser[] {
-    return this.adminUsers;
+  // --- TENANTS ---
+  public listTenants(): ErpTenant[] {
+    return [...this.tenants];
   }
 
-  public authenticate(email: string, pass: string): ErpAdminUser | null {
-    const user = this.adminUsers.find(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+  public getTenantBySlug(slug: string): ErpTenant | undefined {
+    const normalized = slug.trim().toLowerCase();
+    return this.tenants.find(
+      (t) =>
+        t.slug.toLowerCase() === normalized ||
+        t.customDomain?.toLowerCase() === normalized
     );
+  }
+
+  public getTenantById(id: string): ErpTenant | undefined {
+    return this.tenants.find((t) => t.id === id);
+  }
+
+  public provisionTenant(input: {
+    name: string;
+    nameAr?: string;
+    slug: string;
+    primaryColor: string;
+    currency: string;
+    logoUrl?: string;
+    ownerName: string;
+    ownerEmail: string;
+    ownerPassword: string;
+  }): { tenant: ErpTenant; adminUser: ErpAdminUser } {
+    const slug = input.slug.trim().toLowerCase();
+    if (this.tenants.some((t) => t.slug === slug)) {
+      throw new Error(`Subdomain '${slug}' is already taken`);
+    }
+
+    const tenant: ErpTenant = {
+      id: `tenant-${slug}-${Date.now().toString(36)}`,
+      name: input.name.trim(),
+      nameAr: input.nameAr?.trim(),
+      slug,
+      logoUrl: input.logoUrl?.trim() || undefined,
+      primaryColor: input.primaryColor || "#A64B2A",
+      currency: input.currency || "EGP",
+      plan: TenantPlan.FREE,
+      subscriptionStatus: SubscriptionStatus.ACTIVE,
+      trialEndsAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const adminUser: ErpAdminUser = {
+      id: `usr-${Date.now().toString(36)}`,
+      tenantId: tenant.id,
+      name: input.ownerName.trim(),
+      email: input.ownerEmail.trim().toLowerCase(),
+      role: AdminRole.OWNER,
+      password: input.ownerPassword,
+    };
+
+    this.tenants.push(tenant);
+    this.adminUsers.push(adminUser);
+    return { tenant, adminUser };
+  }
+
+  public updateTenant(
+    id: string,
+    patch: Partial<Pick<ErpTenant, "plan" | "subscriptionStatus" | "primaryColor" | "currency">>
+  ): ErpTenant {
+    const t = this.tenants.find((item) => item.id === id);
+    if (!t) throw new Error("Tenant not found");
+    Object.assign(t, patch);
+    return t;
+  }
+
+  private createDefaultSettings(tenantId: string, slug: string): TenantStoreSettings {
+    return {
+      tenantId,
+      instapayEnabled: true,
+      instapayLink: `https://ipn.eg/S/${slug}/instapay`,
+      instapayHandle: `${slug}@instapay`,
+      codEnabled: true,
+      freeShippingThresholdEgp: 2000,
+      standardShippingFeeEgp: 75,
+      defaultShippingFee: 75,
+      expressDeliveryHours: "24-48h",
+      dispatchHub: "Cairo Atelier & Maadi Fulfillment Hub",
+      autoStockDeduction: true,
+      lowStockGlobalThreshold: 4,
+      shippingFeesByGovernorate: {
+        Cairo: 65,
+        Giza: 65,
+        Alexandria: 75,
+        "Delta (Mansoura / Tanta)": 85,
+        "Canal Cities (Suez / Ismailia / Port Said)": 85,
+        "Upper Egypt (Assiut / Luxor / Aswan)": 110,
+        "Red Sea & Sinai (El Gouna / Sharm)": 125,
+      },
+      whatsappCodConfirmEnabled: true,
+      whatsappConfig: {
+        phoneNumberId: "",
+        templateName: "cod_order_confirm_bilingual",
+        mockMode: true,
+      },
+    };
+  }
+
+  public getStoreSettings(tenantId: string = DEFAULT_TENANT_ID): TenantStoreSettings {
+    const existing = this.settingsByTenant.get(tenantId);
+    if (existing) return existing;
+    const tenant = this.getTenantById(tenantId);
+    const created = this.createDefaultSettings(tenantId, tenant?.slug || "store");
+    this.settingsByTenant.set(tenantId, created);
+    return created;
+  }
+
+  public updateStoreSettings(
+    tenantId: string,
+    patch: Partial<Omit<TenantStoreSettings, "tenantId">>
+  ): TenantStoreSettings {
+    const current = this.getStoreSettings(tenantId);
+    const updated: TenantStoreSettings = {
+      ...current,
+      ...patch,
+      shippingFeesByGovernorate: patch.shippingFeesByGovernorate
+        ? { ...patch.shippingFeesByGovernorate }
+        : current.shippingFeesByGovernorate,
+      whatsappConfig: patch.whatsappConfig
+        ? { ...current.whatsappConfig, ...patch.whatsappConfig }
+        : current.whatsappConfig,
+    };
+    this.settingsByTenant.set(tenantId, updated);
+    return updated;
+  }
+
+  // --- ADMIN USERS & AUTH ---
+  public getAdminUsers(tenantId: string = DEFAULT_TENANT_ID): ErpAdminUser[] {
+    return this.adminUsers.filter((u) => u.tenantId === tenantId);
+  }
+
+  public authenticate(
+    email: string,
+    pass: string,
+    tenantId?: string
+  ): ErpAdminUser | null {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = this.adminUsers.find((u) => {
+      if (u.email.toLowerCase() !== normalizedEmail) return false;
+      if (u.role === AdminRole.SUPER_ADMIN) return true;
+      if (tenantId && u.tenantId !== tenantId) return false;
+      return true;
+    });
     if (!user) return null;
-    if (user.password === pass.trim() || pass.trim() === "valves2026" || pass.trim() === "admin") {
+    if (user.password === pass) {
       return user;
     }
     return null;
   }
 
   // --- VARIANTS / INVENTORY ---
-  public getVariants(search?: string, lowStockOnly?: boolean): ErpProductVariant[] {
-    let res = [...this.variants];
+  public getVariants(
+    search?: string,
+    lowStockOnly?: boolean,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpProductVariant[] {
+    let res = this.variants.filter((v) => (v.tenantId || DEFAULT_TENANT_ID) === tenantId);
     if (search) {
       const q = search.toLowerCase();
       res = res.filter(
@@ -527,8 +796,10 @@ class ErpDataStore {
     return res;
   }
 
-  public getVariantById(id: string): ErpProductVariant | undefined {
-    return this.variants.find((v) => v.id === id || v.sku === id);
+  public getVariantById(id: string, tenantId: string = DEFAULT_TENANT_ID): ErpProductVariant | undefined {
+    return this.variants.find(
+      (v) => (v.tenantId || DEFAULT_TENANT_ID) === tenantId && (v.id === id || v.sku === id)
+    );
   }
 
   public adjustStock(
@@ -561,19 +832,22 @@ class ErpDataStore {
     return v;
   }
 
-  public getMovements(variantId?: string): ErpStockMovement[] {
-    if (!variantId) return this.movements;
-    return this.movements.filter((m) => m.variantId === variantId);
+  public getMovements(variantId?: string, tenantId: string = DEFAULT_TENANT_ID): ErpStockMovement[] {
+    const scoped = this.movements.filter((m) => (m.tenantId || DEFAULT_TENANT_ID) === tenantId);
+    if (!variantId) return scoped;
+    return scoped.filter((m) => m.variantId === variantId);
   }
 
   // --- ORDERS ---
   public getOrders(params?: {
+    tenantId?: string;
     status?: string;
     paymentMethod?: string;
     governorate?: string;
     query?: string;
   }): ErpOrder[] {
-    let res = [...this.orders];
+    const tenantId = params?.tenantId || DEFAULT_TENANT_ID;
+    let res = this.orders.filter((o) => (o.tenantId || DEFAULT_TENANT_ID) === tenantId);
     if (params?.status && params.status !== "ALL") {
       res = res.filter((o) => o.status === params.status);
     }
@@ -596,8 +870,10 @@ class ErpDataStore {
     return res.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
-  public getOrderById(id: string): ErpOrder | undefined {
-    return this.orders.find((o) => o.id === id || o.orderNumber === id);
+  public getOrderById(id: string, tenantId: string = DEFAULT_TENANT_ID): ErpOrder | undefined {
+    return this.orders.find(
+      (o) => (o.tenantId || DEFAULT_TENANT_ID) === tenantId && (o.id === id || o.orderNumber === id)
+    );
   }
 
   public updateOrderStatus(
@@ -673,9 +949,13 @@ class ErpDataStore {
     return order;
   }
 
-  public createOrder(data: Omit<ErpOrder, "id" | "createdAt" | "updatedAt">): ErpOrder {
-    const order: ErpOrder = {
+  public createOrder(
+    data: Omit<ErpOrder, "id" | "createdAt" | "updatedAt">,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpOrder {
+    const order: ErpOrder & { tenantId?: string } = {
       ...data,
+      tenantId,
       id: `ord-${Date.now()}`,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -684,16 +964,163 @@ class ErpDataStore {
     return order;
   }
 
-  // --- EXPENSES ---
-  public getExpenses(): ErpExpense[] {
-    return this.expenses.sort(
-      (a, b) => new Date(b.incurredDate).getTime() - new Date(a.incurredDate).getTime()
-    );
+  public submitPaymentProof(
+    orderNumber: string,
+    tenantId: string,
+    proof: { paymentReference?: string; paymentProofUrl?: string }
+  ): ErpOrder {
+    const order = this.getOrderById(orderNumber, tenantId);
+    if (!order) throw new Error("Order not found");
+    if (proof.paymentReference) order.paymentReference = proof.paymentReference;
+    if (proof.paymentProofUrl) order.paymentProofUrl = proof.paymentProofUrl;
+    order.paymentStatus = PaymentStatus.PENDING_VERIFICATION;
+    order.updatedAt = new Date().toISOString();
+    return order;
   }
 
-  public addExpense(data: Omit<ErpExpense, "id" | "createdAt">): ErpExpense {
-    const exp: ErpExpense = {
+  public verifyOrderPayment(orderId: string, tenantId: string): ErpOrder {
+    const order = this.getOrderById(orderId, tenantId);
+    if (!order) throw new Error("Order not found");
+    order.paymentStatus = PaymentStatus.PAID;
+    order.codSettlementStatus = CodSettlementStatus.SETTLED;
+    order.settledAt = new Date().toISOString();
+    order.updatedAt = new Date().toISOString();
+    return order;
+  }
+
+  public updateCodConfirmation(
+    orderNumber: string,
+    tenantId: string,
+    confirmation: CodConfirmationStatus,
+    actorName: string = "Customer (WhatsApp)"
+  ): ErpOrder {
+    const order = this.getOrderById(orderNumber, tenantId);
+    if (!order) throw new Error("Order not found");
+    order.codConfirmationStatus = confirmation;
+    order.updatedAt = new Date().toISOString();
+    if (confirmation === CodConfirmationStatus.CONFIRMED && order.status === OrderStatus.PENDING) {
+      return this.updateOrderStatus(order.id, OrderStatus.CONFIRMED, actorName);
+    }
+    if (confirmation === CodConfirmationStatus.CANCELLED_BY_CUSTOMER) {
+      return this.updateOrderStatus(order.id, OrderStatus.CANCELLED, actorName);
+    }
+    return order;
+  }
+
+  // --- RETURNS & EXCHANGES ---
+  public getReturnRequests(tenantId: string = DEFAULT_TENANT_ID): ErpReturnRequest[] {
+    return this.returnRequests
+      .filter((r) => r.tenantId === tenantId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  public createReturnRequest(input: {
+    tenantId: string;
+    orderId: string;
+    orderNumber: string;
+    customerName: string;
+    customerPhone: string;
+    type: ReturnType;
+    reason: string;
+    requestedVariantId?: string;
+    requestedVariantLabel?: string;
+    shippingFee?: number;
+  }): ErpReturnRequest {
+    const req: ErpReturnRequest = {
+      id: `ret-${Date.now().toString(36)}`,
+      tenantId: input.tenantId,
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      type: input.type,
+      reason: input.reason,
+      requestedVariantId: input.requestedVariantId,
+      requestedVariantLabel: input.requestedVariantLabel,
+      status: ReturnStatus.PENDING,
+      shippingFee: input.shippingFee ?? 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.returnRequests.unshift(req);
+    return req;
+  }
+
+  public updateReturnRequestStatus(
+    returnId: string,
+    tenantId: string,
+    newStatus: ReturnStatus,
+    adminName: string = "Admin"
+  ): ErpReturnRequest {
+    const ret = this.returnRequests.find(
+      (r) => r.id === returnId && r.tenantId === tenantId
+    );
+    if (!ret) throw new Error("Return request not found");
+
+    const prevStatus = ret.status;
+    ret.status = newStatus;
+    ret.updatedAt = new Date().toISOString();
+
+    // When approving an EXCHANGE, reserve 1 unit of requestedVariantId
+    if (
+      prevStatus === ReturnStatus.PENDING &&
+      newStatus === ReturnStatus.APPROVED &&
+      ret.type === ReturnType.EXCHANGE &&
+      ret.requestedVariantId
+    ) {
+      this.adjustStock(
+        ret.requestedVariantId,
+        -1,
+        StockMovementReason.ORDER_CONFIRMED,
+        `Reserved for Exchange ${ret.id} (${ret.orderNumber})`,
+        adminName
+      );
+    }
+
+    // When marking COMPLETED, restore original order items to stock
+    if (prevStatus !== ReturnStatus.COMPLETED && newStatus === ReturnStatus.COMPLETED) {
+      const order = this.getOrderById(ret.orderId, tenantId);
+      if (order) {
+        order.items.forEach((it) => {
+          if (it.variantId) {
+            try {
+              this.adjustStock(
+                it.variantId,
+                it.quantity,
+                StockMovementReason.ORDER_RETURNED,
+                `Return completed (${ret.id}) for ${order.orderNumber}`,
+                adminName
+              );
+            } catch {
+              // ignore missing variant
+            }
+          }
+        });
+        if (ret.type === ReturnType.RETURN) {
+          order.status = OrderStatus.RETURNED;
+        }
+      }
+    }
+
+    return ret;
+  }
+
+  // --- EXPENSES ---
+  public getExpenses(tenantId: string = DEFAULT_TENANT_ID): ErpExpense[] {
+    return this.expenses
+      .filter((e) => (e.tenantId || DEFAULT_TENANT_ID) === tenantId)
+      .sort(
+        (a, b) => new Date(b.incurredDate).getTime() - new Date(a.incurredDate).getTime()
+      );
+  }
+
+  public addExpense(
+    data: Omit<ErpExpense, "id" | "createdAt">,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpExpense {
+    const exp: ErpExpense & { tenantId?: string } = {
       ...data,
+      tenantId,
       id: `exp-${Date.now()}`,
       createdAt: new Date().toISOString(),
     };
@@ -702,9 +1129,13 @@ class ErpDataStore {
   }
 
   // --- ANALYTICS ---
-  public recordAnalyticsEvent(event: Omit<ErpAnalyticsEvent, "id" | "createdAt">): ErpAnalyticsEvent {
-    const evt: ErpAnalyticsEvent = {
+  public recordAnalyticsEvent(
+    event: Omit<ErpAnalyticsEvent, "id" | "createdAt">,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpAnalyticsEvent {
+    const evt: ErpAnalyticsEvent & { tenantId?: string } = {
       ...event,
+      tenantId,
       id: `evt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       createdAt: new Date().toISOString(),
     };
@@ -712,18 +1143,27 @@ class ErpDataStore {
     return evt;
   }
 
-  public getAnalyticsEvents(limit = 500): ErpAnalyticsEvent[] {
-    return this.analytics.slice(0, limit);
+  public getAnalyticsEvents(
+    limit = 500,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpAnalyticsEvent[] {
+    return this.analytics
+      .filter((a) => (a.tenantId || DEFAULT_TENANT_ID) === tenantId)
+      .slice(0, limit);
   }
 
   // --- COUPONS ---
-  public getCoupons(): ErpCoupon[] {
-    return this.coupons;
+  public getCoupons(tenantId: string = DEFAULT_TENANT_ID): ErpCoupon[] {
+    return this.coupons.filter((c) => (c.tenantId || DEFAULT_TENANT_ID) === tenantId);
   }
 
-  public createCoupon(data: Omit<ErpCoupon, "id" | "usageCount">): ErpCoupon {
-    const cp: ErpCoupon = {
+  public createCoupon(
+    data: Omit<ErpCoupon, "id" | "usageCount">,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): ErpCoupon {
+    const cp: ErpCoupon & { tenantId?: string } = {
       ...data,
+      tenantId,
       id: `cp-${Date.now()}`,
       usageCount: 0,
     };

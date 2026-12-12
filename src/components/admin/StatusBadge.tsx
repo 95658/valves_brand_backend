@@ -22,7 +22,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, type = "order"
         bgClass = "bg-[var(--ink-primary)]/10 text-[var(--ink-primary)] border-[var(--ink-primary)]/30";
         break;
       case OrderStatus.PENDING:
-        bgClass = "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30";
+        bgClass = "bg-[var(--status-warning)]/12 text-[var(--status-warning)] border-[var(--status-warning)]/35";
         break;
       case OrderStatus.RETURNED:
       case OrderStatus.CANCELLED:
@@ -45,7 +45,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, type = "order"
     if (status === "IN_STOCK") {
       bgClass = "bg-[var(--status-success)]/10 text-[var(--status-success)] border-[var(--status-success)]/30";
     } else if (status === "LOW_STOCK") {
-      bgClass = "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 font-bold";
+      bgClass = "bg-[var(--status-warning)]/12 text-[var(--status-warning)] border-[var(--status-warning)]/40 font-bold";
     } else if (status === "OUT_OF_STOCK") {
       bgClass = "bg-[var(--status-danger)]/10 text-[var(--status-danger)] border-[var(--status-danger)]/30 font-bold";
     }

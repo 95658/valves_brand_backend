@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
-import { OrderStatus, PaymentMethod, CodSettlementStatus } from "@prisma/client";
+import { AdminRole, OrderStatus, PaymentMethod, CodSettlementStatus } from "@prisma/client";
+import { requireAdminSession } from "@/lib/auth";
 
 export async function GET(req: Request) {
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.OPERATIONS]);
+  if (auth.error) return auth.error;
+
   try {
     const { searchParams } = new URL(req.url);
     const range = searchParams.get("range") || "30D";
@@ -13,8 +17,8 @@ export async function GET(req: Request) {
     else if (range === "90D") days = 90;
 
     const currentPeriodStart = Date.now() - days * 86400000;
-    const allOrders = erpStore.getOrders();
-    const allExpenses = erpStore.getExpenses();
+    const allOrders = erpStore.getOrders({ tenantId: auth.session.tenantId });
+    const allExpenses = erpStore.getExpenses(auth.session.tenantId);
 
     const orders = allOrders.filter(
       (o) => new Date(o.createdAt).getTime() >= currentPeriodStart
@@ -82,13 +86,17 @@ export async function GET(req: Request) {
     const netProfit = grossProfit - estimatedShippingExpense - totalExpenses;
     const netMarginPercent = netSales > 0 ? Number(((netProfit / netSales) * 100).toFixed(1)) : 0;
 
-    // 10. COD Cashflow Tracker
+    // 10. COD & InstaPay Settled Cashflow Tracker
     const codOrders = nonCancelled.filter((o) => o.paymentMethod === PaymentMethod.COD);
+    const instapayOrders = nonCancelled.filter((o) => o.paymentMethod === PaymentMethod.INSTAPAY);
     const codWithCourier = codOrders
       .filter((o) => o.codSettlementStatus === CodSettlementStatus.WITH_COURIER)
       .reduce((sum, o) => sum + o.totalEgp, 0);
     const codSettled = codOrders
       .filter((o) => o.codSettlementStatus === CodSettlementStatus.SETTLED)
+      .reduce((sum, o) => sum + o.totalEgp, 0);
+    const instapaySettled = instapayOrders
+      .filter((o) => o.paymentStatus === "PAID")
       .reduce((sum, o) => sum + o.totalEgp, 0);
     const codUncollected = codOrders
       .filter((o) => o.codSettlementStatus === CodSettlementStatus.UNCOLLECTED)
@@ -112,9 +120,10 @@ export async function GET(req: Request) {
       codTracker: {
         totalCodOrders: codOrders.length,
         withCourierEgp: codWithCourier,
-        settledEgp: codSettled,
+        settledEgp: codSettled + instapaySettled,
+        instapaySettledEgp: instapaySettled,
         uncollectedEgp: codUncollected,
-        totalCodEgp: codWithCourier + codSettled + codUncollected,
+        totalCodEgp: codWithCourier + codSettled + instapaySettled + codUncollected,
       },
     });
   } catch (error) {

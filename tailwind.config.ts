@@ -20,6 +20,9 @@ const config: Config = {
       full: "0px",
     },
     extend: {
+      spacing: {
+        18: "4.5rem",
+      },
       colors: {
         bg: {
           primary: "var(--bg-primary)",
@@ -36,6 +39,7 @@ const config: Config = {
         accent: "var(--accent)",
         status: {
           success: "var(--status-success)",
+          warning: "var(--status-warning)",
           danger: "var(--status-danger)",
         },
       },

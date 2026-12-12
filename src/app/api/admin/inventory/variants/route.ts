@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
+import { requireAdminSession } from "@/lib/auth";
+import { AdminRole } from "@prisma/client";
 
 export async function GET(req: Request) {
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.OPERATIONS, AdminRole.WAREHOUSE]);
+  if (auth.error) return auth.error;
+
   try {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
     const lowStockOnly = searchParams.get("lowStockOnly") === "true";
 
-    const variants = erpStore.getVariants(search, lowStockOnly);
+    const variants = erpStore.getVariants(search, lowStockOnly, auth.session.tenantId);
 
     // Calculate aggregated inventory KPIs
     const totalSkus = variants.length;

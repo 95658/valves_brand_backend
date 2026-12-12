@@ -1,18 +1,21 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { getAdminSession } from "@/lib/auth";
 
 export async function GET() {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get("valves_admin_session");
-
-  if (!sessionCookie) {
+  const session = await getAdminSession();
+  if (!session) {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
 
-  try {
-    const user = JSON.parse(sessionCookie.value);
-    return NextResponse.json({ authenticated: true, user });
-  } catch {
-    return NextResponse.json({ authenticated: false }, { status: 401 });
-  }
+  return NextResponse.json({
+    authenticated: true,
+    user: {
+      id: session.id,
+      tenantId: session.tenantId,
+      tenantSlug: session.tenantSlug,
+      name: session.name,
+      email: session.email,
+      role: session.role,
+    },
+  });
 }

@@ -11,8 +11,11 @@
   --ink-secondary: #423F3B;
   --border-hairline: #CFC8BC;
   --accent: #A64B2A;
-  --status-success: #2D5A3D;
+  --accent-ink: #FFFFFF;
+  --status-success: #245235;
+  --status-warning: #92560A;
   --status-danger: #9E2A2B;
+  --surface-scrim: rgba(20, 20, 19, 0.55);
 }
 
 .dark {
@@ -21,11 +24,14 @@
   --bg-secondary: #15171B;
   --bg-elevated: #1C1F24;
   --ink-primary: #F2EFE9;
-  --ink-secondary: #A8A39B;
-  --border-hairline: #2A2D33;
-  --accent: #C96D49;
-  --status-success: #4E8A63;
-  --status-danger: #D15B5C;
+  --ink-secondary: #B2ADA4;
+  --border-hairline: #2E3239;
+  --accent: #D97A54;
+  --accent-ink: #0D0E10;
+  --status-success: #5EA877;
+  --status-warning: #E5A93C;
+  --status-danger: #E06C6D;
+  --surface-scrim: rgba(0, 0, 0, 0.72);
 }
 
 @layer base {
@@ -43,10 +49,17 @@
   body {
     background-color: var(--bg-primary);
     color: var(--ink-primary);
+    overflow-x: hidden;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     letter-spacing: -0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Accessible keyboard focus indicator across Light & Dark themes */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   /* Selection styling */
@@ -63,6 +76,7 @@
   pre {
     font-family: 'IBM Plex Mono', monospace;
     font-feature-settings: 'tnum' on, 'zero' on;
+    font-variant-numeric: tabular-nums;
   }
 
   /* Headings with architectural presence */
@@ -90,7 +104,21 @@
   [dir="rtl"] .font-mono {
     font-family: 'IBM Plex Mono', monospace;
     direction: ltr;
-    display: inline-block;
+    unicode-bidi: isolate;
+  }
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -112,7 +140,7 @@
 
 /* Custom Glass & Architectural Utilities */
 .glass-panel {
-  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-hairline);
@@ -128,4 +156,3 @@ input[type="range"].compare-slider::-webkit-slider-thumb {
   cursor: ew-resize;
   border-radius: 0;
 }
-

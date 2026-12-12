@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
-import { AnalyticsEventType, OrderStatus } from "@prisma/client";
+import { AdminRole, AnalyticsEventType, OrderStatus } from "@prisma/client";
 import { PRODUCTS } from "@/data/products";
+import { requireAdminSession } from "@/lib/auth";
 
 export async function GET(req: Request) {
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.OPERATIONS]);
+  if (auth.error) return auth.error;
+
   try {
     const { searchParams } = new URL(req.url);
     const range = searchParams.get("range") || "30D";
@@ -14,12 +18,12 @@ export async function GET(req: Request) {
     else if (range === "90D") days = 90;
 
     const currentPeriodStart = Date.now() - days * 86400000;
-    const allEvents = erpStore.getAnalyticsEvents(2000);
+    const allEvents = erpStore.getAnalyticsEvents(2000, auth.session.tenantId);
     const events = allEvents.filter(
       (e) => new Date(e.createdAt).getTime() >= currentPeriodStart
     );
 
-    const allOrders = erpStore.getOrders();
+    const allOrders = erpStore.getOrders({ tenantId: auth.session.tenantId });
     const periodOrders = allOrders.filter(
       (o) =>
         new Date(o.createdAt).getTime() >= currentPeriodStart &&

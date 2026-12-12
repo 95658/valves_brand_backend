@@ -1,26 +1,38 @@
 import { NextResponse } from "next/server";
 import { erpStore } from "@/lib/erpStore";
-import { OrderStatus } from "@prisma/client";
+import { AdminRole, OrderStatus } from "@prisma/client";
+import { requireAdminSession } from "@/lib/auth";
+import { v } from "@/lib/validation";
+
+const bulkStatusSchema = v.object({
+  orderIds: v.array(v.string({ min: 1, max: 100 }), { min: 1, max: 100 }),
+  status: v.enum(Object.values(OrderStatus) as [OrderStatus, ...OrderStatus[]]),
+});
 
 export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const { orderIds, status, adminUserName } = body;
+  const auth = await requireAdminSession([AdminRole.OWNER, AdminRole.OPERATIONS, AdminRole.WAREHOUSE]);
+  if (auth.error) return auth.error;
 
-    if (!Array.isArray(orderIds) || !status || !Object.values(OrderStatus).includes(status)) {
+  try {
+    const body = await req.json().catch(() => null);
+    const parsed = bulkStatusSchema.safeParse(body);
+
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "Invalid payload: orderIds array and valid status are required" },
+        { error: "Invalid payload", issues: parsed.issues },
         { status: 400 }
       );
     }
 
     const updatedOrders = [];
-    for (const id of orderIds) {
+    for (const id of parsed.data.orderIds) {
       try {
+        const existing = erpStore.getOrderById(id, auth.session.tenantId);
+        if (!existing) continue;
         const order = erpStore.updateOrderStatus(
           id,
-          status as OrderStatus,
-          adminUserName || "Admin"
+          parsed.data.status,
+          auth.session.name
         );
         updatedOrders.push(order);
       } catch (err) {
